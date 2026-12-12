@@ -79,7 +79,7 @@ const quiet = {
   Engines: () => ({
     engines: [{ registryId: 'whisper-turbo', engine: 'faster-whisper', available: true, isDefault: true }],
   }),
-  AuditLog: () => ({ auditLog: { items: [], hasMore: false, endCursor: null } }),
+  AuditPage: () => ({ auditPage: { items: [], total: 0, offset: 0, limit: 50 } }),
   SpeechModels: () => ({ speechModels: [] }),
   GoldSet: () => ({ goldSet: { items: [], audioSeconds: 0 } }),
   Evaluations: () => ({ evaluations: [] }),
@@ -198,14 +198,15 @@ describe('the admin app', () => {
       ApiKeys: () => ({
         apiKeys: [{ id: 'key_1', name: 'dialer', createdAt: 't', lastUsedAt: null, revokedAt: null }],
       }),
-      AuditLog: (v) => {
-        const filter = v.filter as { action?: string } | null;
+      // likho-api filters on the server: the kind is a prefix of the action.
+      AuditPage: (v) => {
+        const filter = v.filter as { actionPrefix?: string };
         const items = [
           entry('aud_3', 'recording.deleted', 'Asha', { originalName: 'call.mp3' }),
           entry('aud_2', 'user.invited', 'Asha', { email: 'v@example.test', role: 'viewer' }),
           entry('aud_1', 'api_key.created', 'Asha', { name: 'dialer' }),
-        ].filter((e) => !filter?.action || e.action === filter.action);
-        return { auditLog: { items, hasMore: false, endCursor: null } };
+        ].filter((e) => !filter.actionPrefix || e.action.startsWith(filter.actionPrefix));
+        return { auditPage: { items, total: items.length, offset: 0, limit: 50 } };
       },
     });
     renderAt('/admin', <App />, client);
@@ -222,6 +223,64 @@ describe('the admin app', () => {
     await u.click(screen.getByRole('button', { name: 'People' }));
     await waitFor(() => expect(within(changes).getAllByRole('listitem')).toHaveLength(1));
     expect(within(changes).getByRole('listitem')).toHaveTextContent('user invited');
+  });
+
+  it('pages the audit log on the server: search, exact action, dates and pages', async () => {
+    const all = Array.from({ length: 120 }, (_, i) =>
+      entry(`aud_${120 - i}`, i % 2 ? 'user.invited' : 'recording.deleted', 'Asha', { n: 120 - i }),
+    );
+    const { client, calls } = fakeApi({
+      ...quiet,
+      AuditPage: (v) => {
+        const { filter, offset, limit } = v as {
+          filter: { query?: string; action?: string; since?: string };
+          offset: number;
+          limit: number;
+        };
+        const found = all.filter(
+          (e) =>
+            (!filter.query || e.action.includes(filter.query)) &&
+            (!filter.action || e.action === filter.action),
+        );
+        return {
+          auditPage: { items: found.slice(offset, offset + limit), total: found.length, offset, limit },
+        };
+      },
+    });
+    renderAt('/admin', <App />, client);
+    const u = userEvent.setup();
+    const pages = await screen.findByRole('navigation', { name: 'Pages of the audit log' });
+    expect(await within(pages).findByText('1–50 of 120')).toBeInTheDocument();
+    expect(within(pages).getByText('Page 1 of 3')).toBeInTheDocument();
+    const changes = screen.getByRole('list', { name: 'Changes' });
+    expect(within(changes).getAllByRole('listitem')).toHaveLength(50);
+
+    await u.click(within(pages).getByRole('button', { name: 'Next page' }));
+    expect(await within(pages).findByText('51–100 of 120')).toBeInTheDocument();
+    await u.click(within(pages).getByRole('button', { name: 'Next page' }));
+    expect(await within(pages).findByText('101–120 of 120')).toBeInTheDocument();
+    expect(within(pages).getByRole('button', { name: 'Next page' })).toBeDisabled();
+
+    // A search goes back to the first page.
+    await u.type(screen.getByRole('searchbox', { name: 'Search the audit log' }), 'invited');
+    expect(await within(pages).findByText('1–50 of 60')).toBeInTheDocument();
+
+    await u.type(screen.getByLabelText('From date'), '2026-12-01');
+    await u.type(screen.getByLabelText('To date'), '2026-12-05');
+    await waitFor(() => {
+      const last = calls.filter((c) => c.name === 'AuditPage').at(-1)!.variables as {
+        filter: { query: string; since: string; until: string };
+        offset: number;
+      };
+      expect(last.filter.query).toBe('invited');
+      expect(new Date(last.filter.since).getDate()).toBe(1);
+      // "To" counts the whole day: up to the start of the next one.
+      expect(new Date(last.filter.until).getDate()).toBe(6);
+      expect(last.offset).toBe(0);
+    });
+
+    await u.type(screen.getByPlaceholderText('e.g. recording.deleted'), 'job.cancelled');
+    expect(await within(changes).findByText('No change matches.')).toBeInTheDocument();
   });
 
   it('tells a member there is nothing here for them', async () => {
