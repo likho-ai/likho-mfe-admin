@@ -49,7 +49,8 @@ export const CHOICES: Choice[] = [
 export function AiModels() {
   const settings = useSettings();
   const update = useUpdateSettings();
-  const current = settings.data?.insights.model ?? '';
+  // The shell may still serve an older web-sdk whose settings carry no insights: show the default then.
+  const current = (settings.data as { insights?: { model?: string } } | undefined)?.insights?.model ?? '';
   const busy = settings.isPending || update.isPending;
 
   return (
