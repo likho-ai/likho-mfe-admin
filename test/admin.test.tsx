@@ -70,7 +70,9 @@ const quiet = {
   Users: () => ({ users: [user('usr_1', 'a@example.test', 'Asha', 'admin')] }),
   Invitations: () => ({ invitations: [] }),
   ApiKeys: () => ({ apiKeys: [] }),
-  Settings: () => ({ settings: { autoTranscribe: true, dialer: dialerDefaults() } }),
+  Settings: () => ({
+    settings: { autoTranscribe: true, dialer: dialerDefaults(), insights: { model: '' } },
+  }),
   DialerStatus: () => ({ dialerStatus: dialerStatus() }),
   DialerCampaigns: () => ({ dialerCampaigns: [] }),
   SystemStatus: () => ({
@@ -296,7 +298,7 @@ describe('the dialer and the system', () => {
     let dialer = dialerDefaults();
     const { client, calls } = fakeApi({
       ...quiet,
-      Settings: () => ({ settings: { autoTranscribe: true, dialer } }),
+      Settings: () => ({ settings: { autoTranscribe: true, dialer, insights: { model: '' } } }),
       DialerStatus: () => ({
         dialerStatus: dialerStatus({
           lastRunAt: new Date().toISOString(),
@@ -311,7 +313,7 @@ describe('the dialer and the system', () => {
       }),
       UpdateSettings: (v) => {
         dialer = { ...dialer, ...(v.input as { dialer: typeof dialer }).dialer };
-        return { updateSettings: { autoTranscribe: true, dialer } };
+        return { updateSettings: { autoTranscribe: true, dialer, insights: { model: '' } } };
       },
     });
     renderAt('/admin', <App />, client);
@@ -441,6 +443,37 @@ describe('the dialer and the system', () => {
       ),
     );
     await waitFor(() => expect(within(table).getAllByRole('row')[2]).toHaveTextContent('default'));
+  });
+
+  it('shows the AI models, marks the one in use, and switches the summaries to another', async () => {
+    let model = '';
+    const { client, calls } = fakeApi({
+      ...quiet,
+      Settings: () => ({
+        settings: { autoTranscribe: true, dialer: dialerDefaults(), insights: { model } },
+      }),
+      UpdateSettings: (v) => {
+        model = (v.input as { insights: { model: string } }).insights.model;
+        return {
+          updateSettings: { autoTranscribe: true, dialer: dialerDefaults(), insights: { model } },
+        };
+      },
+    });
+    renderAt('/admin', <App />, client);
+    const card = (await screen.findByRole('heading', { name: 'AI models' })).closest('section')!;
+    expect(within(card).getByText('Server default').parentElement).toHaveTextContent('in use');
+    expect(within(card).getAllByText('sends text')).toHaveLength(3);
+
+    const gpt4o = within(card).getByText('OpenAI GPT-4o').closest('li')!;
+    await userEvent.click(within(gpt4o).getByRole('button', { name: 'Use this' }));
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (c) => c.name === 'UpdateSettings' && JSON.stringify(c.variables).includes('openai:gpt-4o'),
+        ),
+      ).toBe(true),
+    );
+    await waitFor(() => expect(within(gpt4o).getByText('in use')).toBeInTheDocument());
   });
 
   it('cannot evaluate before the gold set has a call', async () => {

@@ -10,6 +10,7 @@ import { AuditLog } from './components/AuditLog';
 import { DialerSettings } from './components/DialerSettings';
 import { Invitations } from './components/Invitations';
 import { People } from './components/People';
+import { AiModels } from './components/AiModels';
 import { SpeechModels } from './components/SpeechModels';
 import { SystemStatus } from './components/SystemStatus';
 import { WorkspaceSettings } from './components/WorkspaceSettings';
@@ -49,6 +50,7 @@ export default function App() {
           </div>
           <DialerSettings />
           <SpeechModels />
+          <AiModels />
           <SystemStatus />
           <AuditLog />
         </>
